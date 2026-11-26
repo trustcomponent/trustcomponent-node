@@ -1,0 +1,78 @@
+# TrustComponent SDK for Node.js / TypeScript
+
+The official SDK for the TrustComponent API: TrustCaptcha, TrustAnalytics, TrustMonitoring, Trust VAT Checker and the
+platform API, in one package. Developed and hosted in the EU.
+
+Requires Node.js 18 or newer (ESM, types included).
+
+## Install
+
+```sh
+npm install @trustcomponent/sdk
+```
+
+## Check a TrustCaptcha result
+
+The widget writes a verification token into your form. One call turns it into the result:
+
+```ts
+import { TrustComponent } from '@trustcomponent/sdk';
+
+const tc = new TrustComponent('ak_…');
+const result = await tc.captcha.getVerificationResult(request.body['tc-verification-token']);
+if (result.verificationPassed) { /* … */ }
+```
+
+Create the API key (`ak_…`) in the dashboard under the project's API keys. The key decides which modules the client can use.
+
+## Every module
+
+The client is `module → resource → operation`, with the same names in every language:
+
+```ts
+await tc.analytics.websites.getWebsites();
+await tc.taxValidation.validations.createValidation({ taxValidationValidationCreateParams: { countryCode: 'DE', rawValue: 'DE811569869' } });
+await tc.monitoring.heartbeats.pingHeartbeat({ serviceId, monitorId });
+await tc.platform.events.getEvents();
+```
+
+The full reference of every operation is at https://docs.trustcomponent.com.
+
+## Configuration
+
+```ts
+const tc = TrustComponent.builder('ak_…').timeoutMs(5000).maxRetries(1).integration('my-plugin/1.0').build();
+```
+
+Options: `host`, `timeoutMs`, `maxRetries`, `deprecationWarnings`, `integration`, `logger`, `fetch` (an own `fetch`, e.g. with a proxy agent).
+
+The SDK retries only what the API reserves for retries: `429` with `Retry-After`, `502`, `503`, `504` and a lost
+connection (2 retries by default). When the API marks an operation as deprecated, it logs one warning per operation.
+Every request names the SDK in `User-Agent` and `TrustComponent-Sdk`, together with the integration you set.
+
+## Errors
+
+Every error is a `TrustComponentError` carrying the HTTP status and the stable `code` of the API:
+`InvalidRequestError`, `AuthenticationError`, `PermissionError`, `PlanLimitError`, `NotFoundError`, `ConflictError`, `GoneError`, `RateLimitError`, `ServerError`, `ConnectionError`, `OperationRetiredError`, `VerificationTokenInvalidError`.
+
+```ts
+import { NotFoundError } from '@trustcomponent/sdk';
+
+try {
+    await tc.captcha.getVerificationResult(token);
+} catch (e) {
+    if (e instanceof NotFoundError) { /* e.status, e.code */ }
+}
+```
+
+`OperationRetired` means the operation was switched off after its sunset: update the SDK.
+
+## Support
+
+The GitHub repository of this SDK is a read-only mirror, generated from the TrustComponent API, so pull requests and
+issues are not processed there. For questions and bug reports, write to mail@trustcomponent.com or contact support
+through https://www.trustcomponent.com.
+
+## License
+
+MIT

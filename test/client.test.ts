@@ -1,0 +1,98 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { TrustComponent, OperationRetiredError, RateLimitError, NotFoundError, VerificationTokenInvalidError, ConflictError } from '../src/index.js';
+
+type Answer = { status: number; headers?: Record<string, string>; body?: unknown };
+
+async function withServer(answers: Answer[], run: (host: string, requests: http.IncomingMessage[]) => Promise<void>) {
+    const requests: http.IncomingMessage[] = [];
+    const server = http.createServer((req, res) => {
+        requests.push(req);
+        const answer = answers[Math.min(requests.length - 1, answers.length - 1)];
+        res.writeHead(answer.status, { 'Content-Type': 'application/json', ...answer.headers });
+        res.end(answer.body === undefined ? '' : JSON.stringify(answer.body));
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+        await run(`http://127.0.0.1:${(server.address() as AddressInfo).port}`, requests);
+    } finally {
+        server.close();
+    }
+}
+
+const RESULT = {
+    captchaId: 'cc2e2d5e-d1ef-4a7f-a7bd-dec5b37df47a', verificationId: 'cc2e2d5e-d1ef-4a7f-a7bd-dec5b37df47a', verificationPassed: true, score: 0.3,
+    decisionType: 'STANDARD', decisionAction: 'ALLOW', gatewayFailoverActive: false, riskScoringEnabled: true, minimalDataModeEnabled: false,
+    origin: 'https://example.com', ipAddress: '1.2.3.4', countryCode: 'DE', deviceFamily: 'Desktop', operatingSystem: 'Linux', browser: 'Firefox',
+    verificationStartedAt: '2020-01-01T13:30:05.941Z', verificationFinishedAt: '2020-01-01T13:30:05.941Z', resultExpiresAt: '2020-01-01T13:30:05.941Z',
+    resultFirstFetchedAt: '2020-01-01T13:30:05.941Z', resultLastFetchedAt: '2020-01-01T13:30:05.941Z',
+};
+const token = (body: object) => Buffer.from(JSON.stringify(body)).toString('base64');
+const client = (host: string, warnings: string[] = []) =>
+    TrustComponent.builder('ak_test').host(host).integration('test-suite/1.0').logger({ warn: (m: string) => warnings.push(m) }).build();
+
+test('sends key, readable user agent and sdk metadata, and decodes the widget token', async () => {
+    await withServer([{ status: 200, body: RESULT }], async (host, requests) => {
+        const result = await client(host).captcha.getVerificationResult(token({ verificationId: RESULT.verificationId, clientFailover: true }));
+        assert.equal(result.verificationPassed, true);
+        assert.equal(requests[0].url, `/captcha/v2/verifications/${RESULT.verificationId}/results?clientFailover=true`);
+        assert.equal(requests[0].headers.authorization, 'Bearer ak_test');
+        assert.match(String(requests[0].headers['user-agent']), /^trustcomponent-typescript\//);
+        const metadata = JSON.parse(Buffer.from(String(requests[0].headers['trustcomponent-sdk']), 'base64').toString());
+        assert.equal(metadata.sdk, 'typescript');
+        assert.equal(metadata.integration, 'test-suite/1.0');
+    });
+});
+
+test('an invalid widget token fails before any request', async () => {
+    await withServer([{ status: 200, body: RESULT }], async (host, requests) => {
+        await assert.rejects(client(host).captcha.getVerificationResult('not-a-token'), VerificationTokenInvalidError);
+        assert.equal(requests.length, 0);
+    });
+});
+
+test('retries 503 and 429 with Retry-After, then succeeds', async () => {
+    await withServer([{ status: 503 }, { status: 429, headers: { 'Retry-After': '0' } }, { status: 200, body: RESULT }], async (host, requests) => {
+        await client(host).captcha.verifications.getResult({ verificationId: RESULT.verificationId });
+        assert.equal(requests.length, 3);
+    });
+});
+
+test('429 without Retry-After is final (the captcha retrieval limit) and not retried', async () => {
+    await withServer([{ status: 429 }], async (host, requests) => {
+        await assert.rejects(client(host).captcha.verifications.getResult({ verificationId: RESULT.verificationId }), RateLimitError);
+        assert.equal(requests.length, 1);
+    });
+});
+
+test('problem details become typed errors with the code of the API', async () => {
+    await withServer([{ status: 404, body: { status: 404, code: 'validation_result_not_found', detail: 'ValidationResult not found' } }], async (host) => {
+        await assert.rejects(client(host).taxValidation.validationResults.getValidationResult({ validationResultId: RESULT.verificationId }), (e: NotFoundError) => {
+            assert.ok(e instanceof NotFoundError);
+            assert.equal(e.code, 'validation_result_not_found');
+            return true;
+        });
+    });
+});
+
+test('client failover rejected by the gateway (412) is a conflict, not a crash', async () => {
+    await withServer([{ status: 412, body: { reason: 'CLIENT_FAILOVER_REJECTED' } }], async (host) => {
+        await assert.rejects(client(host).captcha.getVerificationResult(token({ verificationId: RESULT.verificationId, clientFailover: true })), ConflictError);
+    });
+});
+
+test('a deprecated operation warns once per process, a retired one asks for an update', async () => {
+    const warnings: string[] = [];
+    await withServer([{ status: 200, headers: { Deprecation: '@1799971200', Sunset: 'Thu, 15 Jul 2027 00:00:00 GMT' }, body: RESULT }], async (host) => {
+        const tc = client(host, warnings);
+        await tc.captcha.verifications.getResult({ verificationId: RESULT.verificationId });
+        await tc.captcha.verifications.getResult({ verificationId: RESULT.verificationId });
+        assert.equal(warnings.length, 1);
+        assert.match(warnings[0], /deprecated.*15 Jul 2027/);
+    });
+    await withServer([{ status: 410, body: { status: 410, code: 'operation_retired', detail: 'retired' } }], async (host) => {
+        await assert.rejects(client(host).platform.events.getEvents({}), OperationRetiredError);
+    });
+});

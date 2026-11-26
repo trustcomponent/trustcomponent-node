@@ -1,0 +1,32 @@
+{
+  "name": "@trustcomponent/sdk",
+  "version": "0.0.0-dev",
+  "description": "Official TrustComponent SDK for Node.js: TrustCaptcha, TrustAnalytics, TrustMonitoring, Trust VAT Checker and the platform API.",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": ["dist", "README.md"],
+  "engines": {
+    "node": ">=18"
+  },
+  "homepage": "https://docs.trustcomponent.com",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/trustcomponent/trustcomponent-node"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "tsc -p tsconfig.test.json && node --test build-test/test/*.test.js"
+  },
+  "devDependencies": {
+    "@types/node": "22.10.2",
+    "typescript": "5.7.2"
+  }
+}

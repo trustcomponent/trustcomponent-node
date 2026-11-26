@@ -1,0 +1,93 @@
+import { errorOf, ConnectionError, TrustComponentError } from './errors.js';
+
+export interface HttpOptions {
+    apiKey: string;
+    timeoutMs: number;
+    maxRetries: number;
+    deprecationWarnings: boolean;
+    sdkHeader: string;
+    userAgent: string;
+    fetch: typeof fetch;
+    logger: Pick<Console, 'warn'>;
+}
+
+const RETRYABLE_STATUS = new Set([502, 503, 504]);
+const MAX_RETRY_AFTER_SECONDS = 60;
+const warnedOperations = new Set<string>();
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * The single HTTP path of the SDK: adds key and metadata, retries what the API reserves for retries
+ * (429 with Retry-After, 502/503/504, no response at all), warns once per deprecated operation and turns every
+ * other non-2xx answer into a typed TrustComponentError before the generated code sees it.
+ */
+export function createFetch(options: HttpOptions): typeof fetch {
+    return async (input, init) => {
+        const headers = new Headers(init?.headers);
+        headers.set('Authorization', `Bearer ${options.apiKey}`);
+        headers.set('TrustComponent-Sdk', options.sdkHeader);
+        headers.set('User-Agent', options.userAgent);
+
+        for (let attempt = 0; ; attempt++) {
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), options.timeoutMs);
+            let response: Response;
+            try {
+                response = await options.fetch(input, { ...init, headers, signal: init?.signal ?? controller.signal });
+            } catch (cause) {
+                if (attempt < options.maxRetries) {
+                    await sleep(backoffMs(attempt));
+                    continue;
+                }
+                throw new ConnectionError(`TrustComponent API not reachable: ${(cause as Error)?.message ?? cause}`, 0, undefined, undefined);
+            } finally {
+                clearTimeout(timer);
+            }
+
+            warnIfDeprecated(response, String(input), init?.method ?? 'GET', options);
+            if (response.ok) return response;
+
+            const retryAfter = retryAfterSeconds(response);
+            const retryable = RETRYABLE_STATUS.has(response.status) || (response.status === 429 && retryAfter !== undefined);
+            if (retryable && attempt < options.maxRetries && (retryAfter ?? 0) <= MAX_RETRY_AFTER_SECONDS) {
+                await sleep(retryAfter !== undefined ? retryAfter * 1000 : backoffMs(attempt));
+                continue;
+            }
+            throw errorOf(response.status, await problemOf(response), retryAfter);
+        }
+    };
+}
+
+function backoffMs(attempt: number): number {
+    return Math.min(500 * 2 ** attempt, 8000) + Math.floor(Math.random() * 250);
+}
+
+function retryAfterSeconds(response: Response): number | undefined {
+    const value = response.headers.get('Retry-After');
+    if (value == null) return undefined;
+    const seconds = Number(value);
+    if (Number.isFinite(seconds)) return Math.max(0, seconds);
+    const date = Date.parse(value);
+    return Number.isNaN(date) ? undefined : Math.max(0, Math.ceil((date - Date.now()) / 1000));
+}
+
+async function problemOf(response: Response): Promise<{ code?: string; detail?: string } | undefined> {
+    try {
+        const text = await response.text();
+        return text ? JSON.parse(text) : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+function warnIfDeprecated(response: Response, url: string, method: string, options: HttpOptions) {
+    if (!options.deprecationWarnings || !response.headers.has('Deprecation')) return;
+    const operation = `${method.toUpperCase()} ${new URL(url).pathname.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/gi, '{id}')}`;
+    if (warnedOperations.has(operation)) return;
+    warnedOperations.add(operation);
+    const sunset = response.headers.get('Sunset');
+    options.logger.warn(`TrustComponent: ${operation} is deprecated${sunset ? ` and will be switched off on ${sunset}` : ''}. Update the TrustComponent SDK.`);
+}
+
+export { TrustComponentError };
