@@ -23,17 +23,18 @@ const result = await tc.captcha.getVerificationResult(request.body['tc-verificat
 if (result.verificationPassed) { /* … */ }
 ```
 
-Create the API key (`ak_…`) in the dashboard under the project's API keys. The key decides which modules the client can use.
+Create the API key (`ak_…`) in the dashboard under the project's API keys, or under the agency's API keys to reach its client projects. The key decides which projects and modules the client can use.
 
 ## Every module
 
 The client is `module → resource → operation`, with the same names in every language:
 
 ```ts
-await tc.analytics.websites.getWebsites();
-await tc.taxValidation.validations.createValidation({ taxValidationValidationCreateParams: { countryCode: 'DE', rawValue: 'DE811569869' } });
+const { content: [project] } = await tc.platform.projects.getProjects();
+await tc.analytics.websites.getWebsites({ projectId: project.id });
+await tc.taxValidation.validations.createValidation({ projectId: project.id, taxValidationValidationCreateParams: { countryCode: 'DE', rawValue: 'DE811569869' } });
 await tc.monitoring.heartbeats.pingHeartbeat({ serviceId, monitorId });
-await tc.platform.events.getEvents();
+await tc.platform.events.getEventsOfProject({ projectId: project.id });
 ```
 
 The full reference of every operation is at https://docs.trustcomponent.com.
@@ -53,7 +54,7 @@ Every request names the SDK in `User-Agent` and `TrustComponent-Sdk`, together w
 ## Errors
 
 Every error is a `TrustComponentError` carrying the HTTP status and the stable `code` of the API:
-`InvalidRequestError`, `AuthenticationError`, `PermissionError`, `PlanLimitError`, `NotFoundError`, `ConflictError`, `GoneError`, `RateLimitError`, `ServerError`, `ConnectionError`, `OperationRetiredError`, `VerificationTokenInvalidError`.
+`InvalidRequestError`, `AuthenticationError`, `PermissionError`, `PlanLimitError`, `LockedError`, `NotFoundError`, `ConflictError`, `GoneError`, `RateLimitError`, `ServerError`, `ConnectionError`, `OperationRetiredError`, `VerificationTokenInvalidError`.
 
 ```ts
 import { NotFoundError } from '@trustcomponent/sdk';

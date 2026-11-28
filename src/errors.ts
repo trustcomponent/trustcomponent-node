@@ -14,7 +14,10 @@ export class TrustComponentError extends Error {
 export class InvalidRequestError extends TrustComponentError {}
 export class AuthenticationError extends TrustComponentError {}
 export class PermissionError extends TrustComponentError {}
+/** 402: the plan does not cover it; the customer lifts it with a plan, an add-on or a payment. */
 export class PlanLimitError extends TrustComponentError {}
+/** 423: TrustComponent locked the project; only support lifts it. */
+export class LockedError extends TrustComponentError {}
 export class NotFoundError extends TrustComponentError {}
 export class ConflictError extends TrustComponentError {}
 export class GoneError extends TrustComponentError {}
@@ -50,10 +53,11 @@ export function errorOf(status: number, body: { code?: string; detail?: string; 
             return new NotFoundError(message, status, code, detail);
         case 409:
         case 412:
-        case 423:
             return new ConflictError(message, status, code, detail);
         case 410:
             return new GoneError(message, status, code, detail);
+        case 423:
+            return new LockedError(message, status, code, detail);
         case 429:
             return new RateLimitError(message, status, code, detail, retryAfterSeconds);
         default:

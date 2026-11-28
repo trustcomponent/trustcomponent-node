@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { TrustComponent, OperationRetiredError, RateLimitError, NotFoundError, VerificationTokenInvalidError, ConflictError } from '../src/index.js';
+import { TrustComponent, OperationRetiredError, RateLimitError, NotFoundError, VerificationTokenInvalidError, ConflictError, LockedError } from '../src/index.js';
 
 type Answer = { status: number; headers?: Record<string, string>; body?: unknown };
 
@@ -37,7 +37,7 @@ test('sends key, readable user agent and sdk metadata, and decodes the widget to
     await withServer([{ status: 200, body: RESULT }], async (host, requests) => {
         const result = await client(host).captcha.getVerificationResult(token({ verificationId: RESULT.verificationId, clientFailover: true }));
         assert.equal(result.verificationPassed, true);
-        assert.equal(requests[0].url, `/captcha/v2/verifications/${RESULT.verificationId}/results?clientFailover=true`);
+        assert.equal(requests[0].url, `/captcha/v3/verifications/${RESULT.verificationId}/results?clientFailover=true`);
         assert.equal(requests[0].headers.authorization, 'Bearer ak_test');
         assert.match(String(requests[0].headers['user-agent']), /^trustcomponent-typescript\//);
         const metadata = JSON.parse(Buffer.from(String(requests[0].headers['trustcomponent-sdk']), 'base64').toString());
@@ -72,6 +72,16 @@ test('problem details become typed errors with the code of the API', async () =>
         await assert.rejects(client(host).taxValidation.validationResults.getValidationResult({ validationResultId: RESULT.verificationId }), (e: NotFoundError) => {
             assert.ok(e instanceof NotFoundError);
             assert.equal(e.code, 'validation_result_not_found');
+            return true;
+        });
+    });
+});
+
+test('a project locked by TrustComponent (423) is its own error, apart from a plan limit and a conflict', async () => {
+    await withServer([{ status: 423, body: { status: 423, code: 'project_locked', detail: 'locked' } }], async (host) => {
+        await assert.rejects(client(host).taxValidation.validationResults.getValidationResult({ validationResultId: RESULT.verificationId }), (e: LockedError) => {
+            assert.ok(e instanceof LockedError && !(e instanceof ConflictError));
+            assert.equal(e.code, 'project_locked');
             return true;
         });
     });

@@ -4,6 +4,7 @@ apis/AnalyticsWebsitesApi.ts
 apis/CaptchaVerificationsApi.ts
 apis/MonitoringHeartbeatsApi.ts
 apis/PlatformEventsApi.ts
+apis/PlatformProjectsApi.ts
 apis/TaxValidationSchedulesApi.ts
 apis/TaxValidationValidationResultsApi.ts
 apis/TaxValidationValidationsApi.ts
@@ -50,6 +51,10 @@ models/PlatformEventOrigin.ts
 models/PlatformEventRef.ts
 models/PlatformEventSourceEnum.ts
 models/PlatformEventsPage.ts
+models/PlatformProject.ts
+models/PlatformProjectModuleEnum.ts
+models/PlatformProjectRoleEnum.ts
+models/PlatformProjectsPage.ts
 models/TaxValidationMatchStatusEnum.ts
 models/TaxValidationProviderEnum.ts
 models/TaxValidationProviderStatusEnum.ts
