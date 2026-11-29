@@ -1,4 +1,5 @@
 import { errorOf, ConnectionError, TrustComponentError } from './errors.js';
+import type { InitOverrideFunction } from './api/runtime.js';
 
 export interface HttpOptions {
     apiKey: string;
@@ -12,6 +13,7 @@ export interface HttpOptions {
 }
 
 const RETRYABLE_STATUS = new Set([502, 503, 504]);
+const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const MAX_RETRY_AFTER_SECONDS = 60;
 const warnedOperations = new Set<string>();
 
@@ -20,7 +22,8 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /**
  * The single HTTP path of the SDK: adds key and metadata, retries what the API reserves for retries
  * (429 with Retry-After, 502/503/504, no response at all), warns once per deprecated operation and turns every
- * other non-2xx answer into a typed TrustComponentError before the generated code sees it.
+ * other non-2xx answer into a typed TrustComponentError before the generated code sees it. Every write carries an
+ * Idempotency-Key (the caller's or a new one) that stays the same across the retries, so a retry never acts twice.
  */
 export function createFetch(options: HttpOptions): typeof fetch {
     return async (input, init) => {
@@ -28,6 +31,7 @@ export function createFetch(options: HttpOptions): typeof fetch {
         headers.set('Authorization', `Bearer ${options.apiKey}`);
         headers.set('TrustComponent-Sdk', options.sdkHeader);
         headers.set('User-Agent', options.userAgent);
+        if (WRITE_METHODS.has((init?.method ?? 'GET').toUpperCase()) && !headers.has('Idempotency-Key')) headers.set('Idempotency-Key', newIdempotencyKey());
 
         for (let attempt = 0; ; attempt++) {
             const controller = new AbortController();
@@ -40,7 +44,7 @@ export function createFetch(options: HttpOptions): typeof fetch {
                     await sleep(backoffMs(attempt));
                     continue;
                 }
-                throw new ConnectionError(`TrustComponent API not reachable: ${(cause as Error)?.message ?? cause}`, 0, undefined, undefined);
+                throw new ConnectionError(`TrustComponent API not reachable: ${connectionReason(cause)}`, 0, undefined, undefined);
             } finally {
                 clearTimeout(timer);
             }
@@ -57,6 +61,20 @@ export function createFetch(options: HttpOptions): typeof fetch {
             throw errorOf(response.status, await problemOf(response), retryAfter);
         }
     };
+}
+
+/**
+ * Sends one call with your own Idempotency-Key, e.g. your order number, instead of a new one:
+ * `createValidation(params, withIdempotencyKey('order-4711'))`. It keeps the other headers of the call.
+ */
+export function withIdempotencyKey(key: string): InitOverrideFunction {
+    return async ({ init }) => ({ headers: { ...(init.headers as Record<string, string>), 'Idempotency-Key': key } });
+}
+
+function newIdempotencyKey(): string {
+    if (typeof globalThis.crypto?.randomUUID === 'function') return globalThis.crypto.randomUUID();
+    const hex = Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join('');
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-${'89ab'[Math.floor(Math.random() * 4)]}${hex.slice(17, 20)}-${hex.slice(20)}`;
 }
 
 function backoffMs(attempt: number): number {
@@ -91,3 +109,8 @@ function warnIfDeprecated(response: Response, url: string, method: string, optio
 }
 
 export { TrustComponentError };
+
+function connectionReason(cause: unknown): string {
+    const inner = (cause as { cause?: { message?: string; code?: string } })?.cause;
+    return inner?.message || inner?.code || (cause as Error)?.message || String(cause);
+}

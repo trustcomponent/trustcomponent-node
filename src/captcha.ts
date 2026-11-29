@@ -1,5 +1,5 @@
-import { CaptchaModuleBase } from './generated/modules.js';
-import type { CaptchaVerificationResult } from './generated/models/index.js';
+import { CaptchaModuleBase } from './api/modules.js';
+import type { CaptchaVerificationResult } from './api/models/index.js';
 import { TrustComponentError } from './errors.js';
 
 /** The token the TrustCaptcha widget writes into the form: base64 of `{"verificationId": "…", "clientFailover": false, …}`. */

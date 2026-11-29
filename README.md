@@ -20,7 +20,7 @@ import { TrustComponent } from '@trustcomponent/sdk';
 
 const tc = new TrustComponent('ak_…');
 const result = await tc.captcha.getVerificationResult(request.body['tc-verification-token']);
-if (result.verificationPassed) { /* … */ }
+if (result.isVerificationPassed) { /* … */ }
 ```
 
 Create the API key (`ak_…`) in the dashboard under the project's API keys, or under the agency's API keys to reach its client projects. The key decides which projects and modules the client can use.
@@ -33,7 +33,7 @@ The client is `module → resource → operation`, with the same names in every 
 const { content: [project] } = await tc.platform.projects.getProjects();
 await tc.analytics.websites.getWebsites({ projectId: project.id });
 await tc.taxValidation.validations.createValidation({ projectId: project.id, taxValidationValidationCreateParams: { countryCode: 'DE', rawValue: 'DE811569869' } });
-await tc.monitoring.heartbeats.pingHeartbeat({ serviceId, monitorId });
+await tc.monitoring.monitors.pingHeartbeat({ monitorId });
 await tc.platform.events.getEventsOfProject({ projectId: project.id });
 ```
 
@@ -49,12 +49,17 @@ Options: `host`, `timeoutMs`, `maxRetries`, `deprecationWarnings`, `integration`
 
 The SDK retries only what the API reserves for retries: `429` with `Retry-After`, `502`, `503`, `504` and a lost
 connection (2 retries by default). When the API marks an operation as deprecated, it logs one warning per operation.
+
+Every write (`POST`, `PUT`, `PATCH`, `DELETE`) carries an `Idempotency-Key`, a new one per call and the same one on each of
+its retries, so a retry after a lost answer never creates or deletes twice; a repeated answer carries
+`Idempotent-Replayed: true`. Pass your own key to make a call idempotent beyond one process, e.g. with your order number:
+`createValidation({ projectId, taxValidationValidationCreateParams }, withIdempotencyKey('order-4711'))`.
 Every request names the SDK in `User-Agent` and `TrustComponent-Sdk`, together with the integration you set.
 
 ## Errors
 
 Every error is a `TrustComponentError` carrying the HTTP status and the stable `code` of the API:
-`InvalidRequestError`, `AuthenticationError`, `PermissionError`, `PlanLimitError`, `LockedError`, `NotFoundError`, `ConflictError`, `GoneError`, `RateLimitError`, `ServerError`, `ConnectionError`, `OperationRetiredError`, `VerificationTokenInvalidError`.
+`InvalidRequestError`, `AuthenticationError`, `PermissionError`, `PaymentRequiredError`, `LockedError`, `NotFoundError`, `ConflictError`, `GoneError`, `RateLimitError`, `ServerError`, `ConnectionError`, `OperationRetiredError`, `VerificationTokenInvalidError`.
 
 ```ts
 import { NotFoundError } from '@trustcomponent/sdk';
@@ -70,7 +75,7 @@ try {
 
 ## Support
 
-The GitHub repository of this SDK is a read-only mirror, generated from the TrustComponent API, so pull requests and
+The GitHub repository of this SDK is a read-only mirror of the released source, so pull requests and
 issues are not processed there. For questions and bug reports, write to mail@trustcomponent.com or contact support
 through https://www.trustcomponent.com.
 

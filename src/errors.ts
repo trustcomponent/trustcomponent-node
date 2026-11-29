@@ -15,7 +15,7 @@ export class InvalidRequestError extends TrustComponentError {}
 export class AuthenticationError extends TrustComponentError {}
 export class PermissionError extends TrustComponentError {}
 /** 402: the plan does not cover it; the customer lifts it with a plan, an add-on or a payment. */
-export class PlanLimitError extends TrustComponentError {}
+export class PaymentRequiredError extends TrustComponentError {}
 /** 423: TrustComponent locked the project; only support lifts it. */
 export class LockedError extends TrustComponentError {}
 export class NotFoundError extends TrustComponentError {}
@@ -32,10 +32,12 @@ export class ServerError extends TrustComponentError {}
 /** No response arrived: timeout, DNS, connection refused. */
 export class ConnectionError extends TrustComponentError {}
 
+const PROXY_AUTHENTICATION_REQUIRED = 'The proxy answered 407 Proxy Authentication Required: check the proxy credentials';
+
 export function errorOf(status: number, body: { code?: string; detail?: string; title?: string } | undefined, retryAfterSeconds: number | undefined): TrustComponentError {
     const code = body?.code;
     const detail = body?.detail;
-    const message = `TrustComponent API answered ${status}${code ? ` (${code})` : ''}${detail ? `: ${detail}` : ''}`;
+    const message = status === 407 ? PROXY_AUTHENTICATION_REQUIRED : `TrustComponent API answered ${status}${code ? ` (${code})` : ''}${detail ? `: ${detail}` : ''}`;
     if (status === 410 && code === 'operation_retired') {
         return new OperationRetiredError(`${message}. Update the TrustComponent SDK.`, status, code, detail);
     }
@@ -46,7 +48,7 @@ export function errorOf(status: number, body: { code?: string; detail?: string; 
         case 401:
             return new AuthenticationError(message, status, code, detail);
         case 402:
-            return new PlanLimitError(message, status, code, detail);
+            return new PaymentRequiredError(message, status, code, detail);
         case 403:
             return new PermissionError(message, status, code, detail);
         case 404:

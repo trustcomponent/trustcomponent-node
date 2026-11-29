@@ -1,11 +1,12 @@
 import os from 'node:os';
-import { Configuration } from './generated/runtime.js';
-import { AnalyticsModule, MonitoringModule, PlatformModule, TaxValidationModule, SDK_VERSION, API_VERSION } from './generated/modules.js';
+import { Configuration } from './api/runtime.js';
+import { AnalyticsModule, MonitoringModule, PlatformModule, TaxValidationModule, SDK_VERSION, API_VERSION } from './api/modules.js';
 import { CaptchaModule } from './captcha.js';
 import { createFetch } from './http.js';
 import { TrustComponentError } from './errors.js';
 
 const DEFAULT_HOST = 'https://api.trustcomponent.com';
+const INTEGRATION = /^[a-z0-9][a-z0-9._-]{0,49}\/\S{1,32}$/;
 
 interface Settings {
     host: string;
@@ -31,6 +32,7 @@ export class TrustComponent {
     constructor(apiKey: string, settings?: Settings) {
         if (!apiKey?.trim()) throw new Error('apiKey must not be empty');
         const s = settings ?? TrustComponent.builder(apiKey).settings();
+        if (s.integration !== undefined && !INTEGRATION.test(s.integration)) throw new Error('integration must look like name/version, e.g. my-plugin/1.2.0');
         const configuration = new Configuration({
             basePath: s.host.replace(/\/+$/, ''),
             fetchApi: createFetch({
@@ -63,7 +65,7 @@ export class TrustComponent {
 export class TrustComponentBuilder {
     private readonly s: Settings = {
         host: DEFAULT_HOST,
-        timeoutMs: 10_000,
+        timeoutMs: 30_000,
         maxRetries: 2,
         deprecationWarnings: true,
         fetch: globalThis.fetch,

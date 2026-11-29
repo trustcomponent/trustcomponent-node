@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { TrustComponent, OperationRetiredError, RateLimitError, NotFoundError, VerificationTokenInvalidError, ConflictError, LockedError } from '../src/index.js';
+import { TrustComponent, withIdempotencyKey, OperationRetiredError, RateLimitError, NotFoundError, VerificationTokenInvalidError, ConflictError, LockedError } from '../src/index.js';
 
 type Answer = { status: number; headers?: Record<string, string>; body?: unknown };
 
@@ -23,8 +23,8 @@ async function withServer(answers: Answer[], run: (host: string, requests: http.
 }
 
 const RESULT = {
-    captchaId: 'cc2e2d5e-d1ef-4a7f-a7bd-dec5b37df47a', verificationId: 'cc2e2d5e-d1ef-4a7f-a7bd-dec5b37df47a', verificationPassed: true, score: 0.3,
-    decisionType: 'STANDARD', decisionAction: 'ALLOW', gatewayFailoverActive: false, riskScoringEnabled: true, minimalDataModeEnabled: false,
+    captchaId: 'cc2e2d5e-d1ef-4a7f-a7bd-dec5b37df47a', verificationId: 'cc2e2d5e-d1ef-4a7f-a7bd-dec5b37df47a', isVerificationPassed: true, score: 0.3,
+    decisionType: 'STANDARD', decisionAction: 'ALLOW', isGatewayFailoverActive: false, isRiskScoringEnabled: true, isMinimalDataModeEnabled: false,
     origin: 'https://example.com', ipAddress: '1.2.3.4', countryCode: 'DE', deviceFamily: 'Desktop', operatingSystem: 'Linux', browser: 'Firefox',
     verificationStartedAt: '2020-01-01T13:30:05.941Z', verificationFinishedAt: '2020-01-01T13:30:05.941Z', resultExpiresAt: '2020-01-01T13:30:05.941Z',
     resultFirstFetchedAt: '2020-01-01T13:30:05.941Z', resultLastFetchedAt: '2020-01-01T13:30:05.941Z',
@@ -36,7 +36,7 @@ const client = (host: string, warnings: string[] = []) =>
 test('sends key, readable user agent and sdk metadata, and decodes the widget token', async () => {
     await withServer([{ status: 200, body: RESULT }], async (host, requests) => {
         const result = await client(host).captcha.getVerificationResult(token({ verificationId: RESULT.verificationId, clientFailover: true }));
-        assert.equal(result.verificationPassed, true);
+        assert.equal(result.isVerificationPassed, true);
         assert.equal(requests[0].url, `/captcha/v3/verifications/${RESULT.verificationId}/results?clientFailover=true`);
         assert.equal(requests[0].headers.authorization, 'Bearer ak_test');
         assert.match(String(requests[0].headers['user-agent']), /^trustcomponent-typescript\//);
@@ -57,6 +57,30 @@ test('retries 503 and 429 with Retry-After, then succeeds', async () => {
     await withServer([{ status: 503 }, { status: 429, headers: { 'Retry-After': '0' } }, { status: 200, body: RESULT }], async (host, requests) => {
         await client(host).captcha.verifications.getResult({ verificationId: RESULT.verificationId });
         assert.equal(requests.length, 3);
+    });
+});
+
+test('every write carries one idempotency key, the same on every retry; reads carry none; a key of the caller wins', async () => {
+    const created = { validationRequestId: RESULT.verificationId, taxIdentifierId: RESULT.verificationId, status: 'PENDING', input: { countryCode: 'DE', rawValue: 'DE123456789' } };
+    const params = { projectId: RESULT.verificationId, taxValidationValidationCreateParams: { countryCode: 'DE', rawValue: 'DE123456789' } };
+    await withServer([{ status: 503 }, { status: 502 }, { status: 201, body: created }], async (host, requests) => {
+        await client(host).taxValidation.validations.createValidation(params);
+        const keys = requests.map((r) => r.headers['idempotency-key']);
+        assert.equal(requests.length, 3);
+        assert.match(String(keys[0]), /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+        assert.deepEqual(keys, [keys[0], keys[0], keys[0]]);
+    });
+    await withServer([{ status: 201, body: created }], async (host, requests) => {
+        await client(host).taxValidation.validations.createValidation(params);
+        await client(host).taxValidation.validations.createValidation(params);
+        await client(host).taxValidation.validations.createValidation(params, withIdempotencyKey('order-4711'));
+        assert.notEqual(requests[0].headers['idempotency-key'], requests[1].headers['idempotency-key']);
+        assert.equal(requests[2].headers['idempotency-key'], 'order-4711');
+        assert.equal(requests[2].headers['content-type'], 'application/json');
+    });
+    await withServer([{ status: 200, body: RESULT }], async (host, requests) => {
+        await client(host).captcha.verifications.getResult({ verificationId: RESULT.verificationId });
+        assert.equal(requests[0].headers['idempotency-key'], undefined);
     });
 });
 
@@ -105,4 +129,9 @@ test('a deprecated operation warns once per process, a retired one asks for an u
     await withServer([{ status: 410, body: { status: 410, code: 'operation_retired', detail: 'retired' } }], async (host) => {
         await assert.rejects(client(host).platform.events.getEvents({}), OperationRetiredError);
     });
+});
+
+test('an integration that is not name/version fails when the client is built', () => {
+    assert.throws(() => TrustComponent.builder('ak_test').integration('My Plugin').build(), /integration must look like name\/version/);
+    assert.doesNotThrow(() => TrustComponent.builder('ak_test').integration('trustcomponent-wordpress-plugin/1.2.3').build());
 });
