@@ -127,7 +127,7 @@ test('a deprecated operation warns once per process, a retired one asks for an u
         assert.match(warnings[0], /deprecated.*15 Jul 2027/);
     });
     await withServer([{ status: 410, body: { status: 410, code: 'operation_retired', detail: 'retired' } }], async (host) => {
-        await assert.rejects(client(host).platform.events.getEvents({}), OperationRetiredError);
+        await assert.rejects(client(host).platform.projects.getProjects(), OperationRetiredError);
     });
 });
 
