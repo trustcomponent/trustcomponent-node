@@ -5,8 +5,9 @@ export class TrustComponentError extends Error {
         readonly status: number,
         readonly code: string | undefined,
         readonly detail: string | undefined,
+        cause?: unknown,
     ) {
-        super(message);
+        super(message, cause === undefined ? undefined : { cause });
         this.name = new.target.name;
     }
 }
@@ -29,7 +30,10 @@ export class RateLimitError extends TrustComponentError {
 /** The operation was switched off after its sunset. A newer SDK calls its successor. */
 export class OperationRetiredError extends TrustComponentError {}
 export class ServerError extends TrustComponentError {}
-/** No response arrived: timeout, DNS, connection refused. */
+/**
+ * No usable response arrived: timeout, DNS, connection refused, TLS failure, an abort through your own signal, or an answer
+ * that is not one of the API (e.g. the page of a proxy). The original error is the `cause`.
+ */
 export class ConnectionError extends TrustComponentError {}
 
 const PROXY_AUTHENTICATION_REQUIRED = 'The proxy answered 407 Proxy Authentication Required: check the proxy credentials';

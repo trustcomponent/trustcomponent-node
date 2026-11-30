@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import type { AddressInfo } from 'node:net';
-import { TrustComponent, withIdempotencyKey, OperationRetiredError, RateLimitError, NotFoundError, VerificationTokenInvalidError, ConflictError, LockedError } from '../src/index.js';
+import net, { type AddressInfo } from 'node:net';
+import { TrustComponent, withIdempotencyKey, OperationRetiredError, RateLimitError, NotFoundError, VerificationTokenInvalidError, ConflictError, LockedError, ConnectionError } from '../src/index.js';
 
 type Answer = { status: number; headers?: Record<string, string>; body?: unknown };
 
@@ -134,4 +134,78 @@ test('a deprecated operation warns once per process, a retired one asks for an u
 test('an integration that is not name/version fails when the client is built', () => {
     assert.throws(() => TrustComponent.builder('ak_test').integration('My Plugin').build(), /integration must look like name\/version/);
     assert.doesNotThrow(() => TrustComponent.builder('ak_test').integration('trustcomponent-wordpress-plugin/1.2.3').build());
+});
+
+test('a TLS failure is retried and then a ConnectionError with the original as cause', async () => {
+    let connections = 0;
+    const plain = net.createServer((socket) => {
+        connections++;
+        socket.once('data', () => socket.end('HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n'));
+    });
+    await new Promise<void>((resolve) => plain.listen(0, '127.0.0.1', resolve));
+    try {
+        const tc = TrustComponent.builder('ak_test').host(`https://127.0.0.1:${(plain.address() as AddressInfo).port}`).maxRetries(1).build();
+        const error = await tc.captcha.verifications.getResult({ verificationId: RESULT.verificationId }).catch((e) => e);
+        assert.ok(error instanceof ConnectionError, String(error));
+        assert.ok(error.cause);
+        assert.equal(connections, 2);
+    } finally {
+        plain.close();
+    }
+});
+
+test('an unreachable host is a ConnectionError', async () => {
+    const closed = net.createServer();
+    await new Promise<void>((resolve) => closed.listen(0, '127.0.0.1', resolve));
+    const port = (closed.address() as AddressInfo).port;
+    await new Promise((resolve) => closed.close(resolve));
+    const tc = TrustComponent.builder('ak_test').host(`http://127.0.0.1:${port}`).maxRetries(0).build();
+    const error = await tc.captcha.verifications.getResult({ verificationId: RESULT.verificationId }).catch((e) => e);
+    assert.ok(error instanceof ConnectionError, String(error));
+    assert.ok(error.cause);
+});
+
+test('an answer that cannot be read is a ConnectionError and not retried', async () => {
+    const requests: http.IncomingMessage[] = [];
+    const server = http.createServer((req, res) => {
+        requests.push(req);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end('<html>proxy login</html>');
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+        const error = await client(`http://127.0.0.1:${(server.address() as AddressInfo).port}`).captcha.verifications.getResult({ verificationId: RESULT.verificationId }).catch((e) => e);
+        assert.ok(error instanceof ConnectionError, String(error));
+        assert.ok(error.cause instanceof SyntaxError);
+        assert.equal(requests.length, 1);
+    } finally {
+        server.close();
+    }
+});
+
+test('the timeout covers an answer whose body never ends, and an abort through the own signal is not retried', async () => {
+    const requests: http.IncomingMessage[] = [];
+    const server = http.createServer((req, res) => {
+        requests.push(req);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.write('{');
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+        const host = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+        const slow = TrustComponent.builder('ak_test').host(host).timeoutMs(200).maxRetries(1).build();
+        const timedOut = await slow.captcha.verifications.getResult({ verificationId: RESULT.verificationId }).catch((e) => e);
+        assert.ok(timedOut instanceof ConnectionError, String(timedOut));
+        assert.equal(requests.length, 2);
+
+        const controller = new AbortController();
+        setTimeout(() => controller.abort(), 100);
+        const aborted = await client(host).captcha.verifications.getResult({ verificationId: RESULT.verificationId }, { signal: controller.signal }).catch((e) => e);
+        assert.ok(aborted instanceof ConnectionError, String(aborted));
+        assert.match(aborted.message, /aborted/);
+        assert.equal(requests.length, 3);
+    } finally {
+        server.closeAllConnections();
+        server.close();
+    }
 });

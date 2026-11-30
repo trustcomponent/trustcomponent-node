@@ -82,7 +82,7 @@ export class TrustComponentBuilder {
     maxRetries(maxRetries: number): this { this.s.maxRetries = Math.max(0, maxRetries); return this; }
     /** Logs a warning once per deprecated operation; off for quiet logs. */
     deprecationWarnings(enabled: boolean): this { this.s.deprecationWarnings = enabled; return this; }
-    /** Name and version of the plugin or product built on the SDK, e.g. `wordpress-plugin/1.2.0`. */
+    /** Name and version of the plugin or application built on the SDK, e.g. `wordpress-plugin/1.2.0`. */
     integration(integration: string): this { this.s.integration = integration; return this; }
     /** Own fetch implementation, e.g. one going through a proxy (`undici` ProxyAgent). */
     fetch(fetchImplementation: typeof fetch): this { this.s.fetch = fetchImplementation; return this; }

@@ -33,24 +33,33 @@ export function createFetch(options: HttpOptions): typeof fetch {
         headers.set('User-Agent', options.userAgent);
         if (WRITE_METHODS.has((init?.method ?? 'GET').toUpperCase()) && !headers.has('Idempotency-Key')) headers.set('Idempotency-Key', newIdempotencyKey());
 
+        const callerSignal = init?.signal ?? undefined;
         for (let attempt = 0; ; attempt++) {
             const controller = new AbortController();
             const timer = setTimeout(() => controller.abort(), options.timeoutMs);
+            const abortByCaller = () => controller.abort(callerSignal?.reason);
+            callerSignal?.addEventListener('abort', abortByCaller);
+            if (callerSignal?.aborted) abortByCaller();
             let response: Response;
+            let body = '';
             try {
-                response = await options.fetch(input, { ...init, headers, signal: init?.signal ?? controller.signal });
+                response = await options.fetch(input, { ...init, headers, signal: controller.signal });
+                // read inside the timeout, so a slow or broken answer is a timeout or a lost connection like one before it
+                if (response.ok) body = await response.text();
             } catch (cause) {
+                if (callerSignal?.aborted) throw new ConnectionError('TrustComponent API call aborted by its signal', 0, undefined, undefined, cause);
                 if (attempt < options.maxRetries) {
                     await sleep(backoffMs(attempt));
                     continue;
                 }
-                throw new ConnectionError(`TrustComponent API not reachable: ${connectionReason(cause)}`, 0, undefined, undefined);
+                throw new ConnectionError(`TrustComponent API not reachable: ${connectionReason(cause)}`, 0, undefined, undefined, cause);
             } finally {
                 clearTimeout(timer);
+                callerSignal?.removeEventListener('abort', abortByCaller);
             }
 
             warnIfDeprecated(response, String(input), init?.method ?? 'GET', options);
-            if (response.ok) return response;
+            if (response.ok) return new Response(body === '' ? null : body, { status: response.status, statusText: response.statusText, headers: response.headers });
 
             const retryAfter = retryAfterSeconds(response);
             const retryable = RETRYABLE_STATUS.has(response.status) || (response.status === 429 && retryAfter !== undefined);
