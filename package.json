@@ -16,7 +16,7 @@
   "engines": {
     "node": ">=18"
   },
-  "homepage": "https://docs.trustcomponent.com",
+  "homepage": "https://docs.trustcomponent.com/api/overview/",
   "repository": {
     "type": "git",
     "url": "https://github.com/trustcomponent/trustcomponent-node"
