@@ -49,5 +49,5 @@ export class PlatformModule {
     }
 }
 
-export const SDK_VERSION = '1.0.0-beta.0';
-export const API_VERSION = '1.0.0-beta.0';
+export const SDK_VERSION = '1.0.0';
+export const API_VERSION = '1.0.0';
